@@ -1,0 +1,102 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pt-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pt-network
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: pt-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pt-network
+
+  core-service:
+    build:
+      context: ./services/core-service
+      dockerfile: Dockerfile
+    container_name: pt-core-service
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: ${CORE_PORT:-3333}
+      HOST: 0.0.0.0
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD_secret}@postgres:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+      JWT_SECRET: ${JWT_SECRET}
+    ports:
+      - "${CORE_PORT:-3333}:3333"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - pt-network
+
+  scraper-worker:
+    build:
+      context: ./services/scraper-worker
+      dockerfile: Dockerfile
+    container_name: pt-scraper-worker
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672
+      SCRAPER_DELAY_MS: ${SCRAPER_DELAY_MS}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - pt-network
+
+  web-app:
+    build:
+      context: ./services/web-app
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL}
+    container_name: pt-web-app
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - core-service
+    networks:
+      - pt-network
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+
+networks:
+  pt-network:
+    driver: bridge

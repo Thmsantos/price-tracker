@@ -1,0 +1,11 @@
+# Raiz
+.env
+**/node_modules/
+**/dist/
+**/.env
+
+# Sistema e IDEs
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
